@@ -1,0 +1,605 @@
+
+==== File: 1.txt ====
+context/
+  package.json
+  README.md
+  src/
+    index.ts
+    scanner.ts
+  tsconfig.json
+
+==== File: package.json ====
+{
+  "name": "context8",
+  "version": "0.1.0",
+  "description": "CLI tool to merge project text files into one context or show file tree.",
+  "type": "module",
+  "bin": {
+    "context-mcp": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "publish": "npm publish --access public"
+  },
+  "dependencies": {
+    "commander": "^13.1.0",
+    "inquirer": "^12.6.0",
+    "prettier": "^3.5.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.3",
+    "typescript": "^5.8.3"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ]
+}
+
+==== File: README.md ====
+Вот как можно представить данный текст в формате Markdown:
+
+```markdown
+# `context` — команда для объединения файлов или отображения структуры проекта
+
+## Использование
+
+```
+context [options] [path]
+
+
+## Аргументы
+
+| Аргумент | Описание |
+|---------|----------|
+| `path` | Путь к директории проекта (по умолчанию: текущая директория `.`) |
+
+## Опции
+
+| Флаг | Полное имя | Описание |
+|------|------------|----------|
+| `-V`, `--version` | Вывести номер версии |
+| `-e`, `--ext <extensions>` | Указать расширения файлов через запятую, которые нужно включить. По умолчанию: `.ts,.tsx,.js,.jsx,.mjs,.cjs,.json,.prisma,.md,.mdx,.txt,.yml,.yaml,.html,.css,.scss` |
+| `-t`, `--tree` | Отобразить дерево файлов вместо содержимого |
+| `-o`, `--output <file>` | Путь к выходному файлу (если не указан, вывод будет направлен в stdout) |
+| `--no-recursive` | Не заходить рекурсивно в поддиректории |
+| `--no-default-excludes` | Не использовать предустановленные правила исключения файлов |
+| `-i`, `--interactive` | Запустить интерактивный режим выбора опций |
+| `-h`, `--help` | Показать справку по команде |
+``` 
+
+Этот формат удобен для документации и публикации на таких платформах, как GitHub, GitLab, Notion и других, поддерживающих Markdown.
+
+==== File: src/index.ts ====
+#!/usr/bin/env node
+import { Command } from "commander";
+import * as path from "node:path";
+import * as fs from "node:fs";
+import inquirer from "inquirer";
+import {
+  listFiles,
+  readFilesContent,
+  formatFileTree,
+  DEFAULT_EXTENSIONS,
+  type ScanOptions,
+  DEFAULT_EXCLUDE_FILES,
+} from "./scanner.js";
+
+async function runCli() {
+  const program = new Command();
+  program
+    .name("context")
+    .description(
+      "Merge text files from a project directory into one output or display the project file tree.",
+    )
+    .version("0.1.0");
+
+  program
+    .argument(
+      "[path]",
+      "Path to project directory (default: current directory)",
+      ".",
+    )
+    .option(
+      "-e, --ext <extensions>",
+      `Comma-separated extensions to include (default: "${DEFAULT_EXTENSIONS.join(",")}")`,
+      "",
+    )
+    .option("-t, --tree", "Show project file tree instead of file contents")
+    .option(
+      "-o, --output <file>",
+      "Output file path (if not set, prints to stdout)",
+    )
+    .option("--no-recursive", "Do not recurse into subdirectories")
+    .option("--no-default-excludes", "Do not use default exclude presets")
+    .option(
+      "-i, --interactive",
+      "Interactive mode to choose options via prompts",
+    );
+
+  program.action(async (dirPath: string, options: any) => {
+    // Интерактивный режим: запрос параметров у пользователя
+    if (options.interactive) {
+      const answers = await inquirer.prompt([
+        {
+          type: "input",
+          name: "dir",
+          message: "Directory to scan:",
+          default: dirPath || ".",
+        },
+        {
+          type: "input",
+          name: "extensions",
+          message:
+            'File extensions to include (comma-separated, or "*" for all):',
+          default: options.ext || DEFAULT_EXTENSIONS.join(","),
+        },
+        {
+          type: "confirm",
+          name: "recursive",
+          message: "Include subdirectories?",
+          default: options.recursive, // true, если не был указан --no-recursive
+        },
+        {
+          type: "confirm",
+          name: "useExcludes",
+          message: "Use default exclude presets (node_modules, etc.)?",
+          default: options.defaultExcludes, // true, если не был указан --no-default-excludes
+        },
+        {
+          type: "confirm",
+          name: "tree",
+          message: "Show file tree instead of file contents?",
+          default: options.tree || false,
+        },
+        {
+          type: "input",
+          name: "output",
+          message: "Output file (leave blank to output to console):",
+          default: options.output || "",
+        },
+      ]);
+      // Применяем ответы к options
+      dirPath = answers.dir;
+      options.tree = answers.tree;
+      options.output = answers.output || null;
+      // Обработка ответа по расширениям
+      const extAns: string = answers.extensions;
+      if (extAns.trim() === "" || extAns.toLowerCase().trim() === "default") {
+        options.extensions = DEFAULT_EXTENSIONS.slice();
+      } else if (
+        extAns.trim() === "*" ||
+        extAns.toLowerCase().trim() === "all"
+      ) {
+        options.extensions = null;
+      } else {
+        options.extensions = extAns.split(",").map((ext) => {
+          ext = ext.trim();
+          return ext.startsWith(".")
+            ? ext.toLowerCase()
+            : "." + ext.toLowerCase();
+        });
+      }
+      options.recursive = answers.recursive;
+      options.useDefaultExcludes = answers.useExcludes;
+    }
+
+    // Вычисляем абсолютный путь к целевой директории/файлу
+    const targetPath = path.resolve(dirPath);
+    let stats: fs.Stats;
+    try {
+      stats = await fs.promises.lstat(targetPath);
+    } catch (err) {
+      console.error(`Error: Path "${dirPath}" not found or inaccessible.`);
+      process.exit(1);
+      return;
+    }
+
+    // Разбираем опцию --ext (если не интерактив, она приходит как строка)
+    let allowedExts: string[] | null;
+    if (
+      typeof options.extensions === "string" &&
+      options.extensions.length > 0
+    ) {
+      const extStr = options.extensions;
+      if (extStr === "*" || extStr.toLowerCase() === "all") {
+        allowedExts = null;
+      } else {
+        allowedExts = extStr
+          .split(",")
+          .map((e: string) => {
+            e = e.trim();
+            return e.startsWith(".") ? e.toLowerCase() : "." + e.toLowerCase();
+          })
+          .filter((e: string) => e);
+      }
+    } else if (options.extensions === "") {
+      // Если опция не указана (пустая строка по умолчанию), используем дефолт
+      allowedExts = DEFAULT_EXTENSIONS.slice();
+    } else {
+      // Если интерактивный режим уже установил options.extensions как массив или null
+      allowedExts = options.extensions ?? DEFAULT_EXTENSIONS.slice();
+    }
+
+    const scanOptions: ScanOptions = {
+      extensions: allowedExts,
+      recursive: options.recursive !== false, // по умолчанию true, false если --no-recursive
+      useDefaultExcludes: options.useDefaultExcludes !== false, // по умолчанию true, false если --no-default-excludes
+    };
+
+    try {
+      if (stats.isFile()) {
+        // Обработка случая, когда указанный путь – одиночный файл
+        const fileName = path.basename(targetPath);
+        // Проверяем файл по фильтрам расширений и исключений
+        if (scanOptions.extensions && scanOptions.extensions.length > 0) {
+          const ext = path.extname(fileName).toLowerCase();
+          if (!scanOptions.extensions.includes(ext)) {
+            console.error(
+              `The file "${fileName}" does not match the allowed extensions filter.`,
+            );
+            process.exit(1);
+          }
+        }
+        if (scanOptions.useDefaultExcludes) {
+          const isExcluded = DEFAULT_EXCLUDE_FILES.some((pattern) =>
+            pattern instanceof RegExp
+              ? pattern.test(fileName)
+              : pattern === fileName,
+          );
+          if (isExcluded) {
+            console.error(
+              `The file "${fileName}" is excluded by default presets.`,
+            );
+            process.exit(1);
+          }
+        }
+        // Если файл допущен, читаем его или показываем в дереве
+        if (options.tree) {
+          // Для одного файла дерево – это просто имя файла
+          const treeOutput = fileName;
+          if (options.output) {
+            await fs.promises.writeFile(
+              path.resolve(options.output),
+              treeOutput,
+              "utf-8",
+            );
+          } else {
+            console.log(treeOutput);
+          }
+        } else {
+          try {
+            const content = await fs.promises.readFile(targetPath, "utf-8");
+            const outputText = `==== File: ${fileName} ====\n` + content;
+            if (options.output) {
+              await fs.promises.writeFile(
+                path.resolve(options.output),
+                outputText,
+                "utf-8",
+              );
+            } else {
+              process.stdout.write(outputText);
+            }
+          } catch (err) {
+            console.error(
+              `Error: Could not read file "${fileName}": ${(err as Error).message}`,
+            );
+            process.exit(1);
+          }
+        }
+      } else if (stats.isDirectory()) {
+        // Обработка директории
+        const fileList = await listFiles(targetPath, scanOptions, targetPath);
+        if (options.tree) {
+          const treeStr = formatFileTree(targetPath, fileList);
+          if (options.output) {
+            await fs.promises.writeFile(
+              path.resolve(options.output),
+              treeStr,
+              "utf-8",
+            );
+          } else {
+            console.log(treeStr);
+          }
+        } else {
+          const combinedText = await readFilesContent(targetPath, fileList);
+          if (options.output) {
+            await fs.promises.writeFile(
+              path.resolve(options.output),
+              combinedText,
+              "utf-8",
+            );
+          } else {
+            process.stdout.write(combinedText);
+          }
+        }
+      } else {
+        console.error(
+          `Error: Path "${dirPath}" is neither a file nor a directory.`,
+        );
+        process.exit(1);
+      }
+    } catch (err) {
+      console.error(`Unexpected error: ${(err as Error).message}`);
+      process.exit(1);
+    }
+  });
+
+  await program.parseAsync(process.argv);
+}
+
+const isMainThread =
+  process.argv[1] && import.meta.url.endsWith(process.argv[1]);
+if (isMainThread) {
+  runCli();
+}
+
+export { runCli, listFiles, readFilesContent, formatFileTree };
+
+export default runCli;
+
+==== File: src/scanner.ts ====
+import * as path from "node:path";
+import * as fs from "node:fs";
+
+/**
+ * Опции сканирования файлов.
+ */
+export interface ScanOptions {
+  /** Список расширений файлов для включения (напр. ['.ts','.js']), либо null для включения всех типов. */
+  extensions: string[] | null;
+  /** Нужно ли рекурсивно сканировать вложенные папки. */
+  recursive: boolean;
+  /** Использовать ли пресет исключений по умолчанию. */
+  useDefaultExcludes: boolean;
+}
+
+/** Список расширений файлов по умолчанию, считающихся текстовыми кодовыми файлами. */
+export const DEFAULT_EXTENSIONS: string[] = [
+  ".ts",
+  ".tsx",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".json",
+  ".prisma",
+  ".md",
+  ".mdx",
+  ".txt",
+  ".yml",
+  ".yaml",
+  ".html",
+  ".css",
+  ".scss",
+];
+
+/** Директории, исключаемые из сканирования по умолчанию (как правило, артефакты сборки или внешние зависимости). */
+export const DEFAULT_EXCLUDE_DIRS: string[] = [
+  "node_modules",
+  ".git",
+  ".next",
+  "coverage",
+  ".turbo",
+  "dist",
+  ".output",
+  ".vercel",
+  "build",
+  "__tests__",
+  ".bun",
+  ".idea",
+  ".vscode",
+];
+
+/** Шаблоны имен файлов, исключаемых по умолчанию. */
+export const DEFAULT_EXCLUDE_FILES: (string | RegExp)[] = [
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  /^\.env/, // .env, .env.local и т.д. (файлы окружения)
+  /\.d\.ts$/, // файлы с окончанием .d.ts (сгенерированные декларации)
+  /\.map$/, // sourcemap файлы
+  /\.test\./, // файлы, содержащие .test. в имени (тесты)
+  /\.spec\./, // файлы, содержащие .spec. в имени (тесты)
+];
+
+/**
+ * Рекурсивно собрать список файлов в директории по заданным критериям.
+ *
+ * @param dir - Путь к директории, которую нужно сканировать.
+ * @param options - Опции фильтрации (допустимые расширения, рекурсия, исключения).
+ * @param baseDir - Внутренний параметр, базовая директория для вычисления относительных путей (обычно равен dir при первом вызове).
+ * @returns Промис, возвращающий массив путей файлов (относительно baseDir), удовлетворяющих критериям.
+ */
+async function listFiles(
+  dir: string,
+  options: ScanOptions,
+  baseDir: string = dir,
+): Promise<string[]> {
+  const results: string[] = [];
+  try {
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    // Сортируем, чтобы обеспечить детерминированный порядок обхода (по алфавиту)
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const name = entry.name;
+      const fullPath = path.join(dir, name);
+      if (entry.isDirectory()) {
+        // Обработка директории
+        if (!options.recursive) {
+          continue; // если рекурсия отключена, пропускаем все поддиректории
+        }
+        if (options.useDefaultExcludes && DEFAULT_EXCLUDE_DIRS.includes(name)) {
+          continue; // пропускаем эту папку, если она в списке исключений
+        }
+        // Рекурсивно обходим вложенную папку
+        const subFiles = await listFiles(fullPath, options, baseDir);
+        results.push(...subFiles);
+      } else if (entry.isFile()) {
+        // Обработка файла
+        if (options.useDefaultExcludes) {
+          // Проверяем имя файла по всем шаблонам исключений
+          const isExcluded = DEFAULT_EXCLUDE_FILES.some((pattern) => {
+            return pattern instanceof RegExp
+              ? pattern.test(name)
+              : pattern === name;
+          });
+          if (isExcluded) {
+            continue;
+          }
+        }
+        // Проверяем расширение по списку допустимых
+        const ext = path.extname(name).toLowerCase();
+        if (options.extensions && options.extensions.length > 0) {
+          // Включаем файл только если его расширение есть в списке разрешённых
+          if (!options.extensions.includes(ext)) continue;
+        } else if (options.extensions === null) {
+          // null означает "все файлы", но все же пропустим очевидно бинарные по расширению
+          const binaryExts = [
+            ".png",
+            ".jpg",
+            ".jpeg",
+            ".gif",
+            ".bmp",
+            ".ico",
+            ".pdf",
+            ".zip",
+            ".tar",
+            ".gz",
+            ".exe",
+            ".dll",
+          ];
+          if (binaryExts.includes(ext)) {
+            continue;
+          }
+        }
+        // Добавляем файл в результаты (относительный путь от baseDir)
+        const relPath = path.relative(baseDir, fullPath);
+        results.push(relPath);
+      } else if (entry.isSymbolicLink()) {
+        // Символические ссылки можно пропустить, чтобы избежать циклов
+      }
+    }
+  } catch (err) {
+    console.error(
+      `Warning: Could not read directory ${dir}: ${(err as Error).message}`,
+    );
+    // Если нет доступа к папке, выводим предупреждение и продолжаем
+  }
+  return results;
+}
+
+/**
+ * Прочитать содержимое всех указанных файлов и объединить его в одну строку.
+ * Перед содержимым каждого файла добавляется заголовок с именем файла.
+ *
+ * @param baseDir - Базовая директория, относительно которой указаны пути файлов.
+ * @param files - Массив путей файлов (относительно baseDir) для чтения.
+ * @returns Объединённый текст всех файлов.
+ */
+async function readFilesContent(
+  baseDir: string,
+  files: string[],
+): Promise<string> {
+  let combined = "";
+  for (const file of files) {
+    const fullPath = path.join(baseDir, file);
+    try {
+      const content = await fs.promises.readFile(fullPath, "utf-8");
+      // Добавляем заголовок с именем файла
+      combined += `\n==== File: ${file} ====\n`;
+      combined += content;
+      // Гарантируем перевод строки в конце файла
+      if (!content.endsWith("\n")) {
+        combined += "\n";
+      }
+    } catch (err) {
+      console.error(
+        `Warning: Could not read file ${fullPath}: ${(err as Error).message}`,
+      );
+      // При ошибке чтения файла – предупреждение, файл пропускается
+    }
+  }
+  return combined;
+}
+
+/**
+ * Сформировать строку, представляющую дерево файловой структуры.
+ * Включаются только директории и файлы, прошедшие фильтры.
+ *
+ * @param baseDir - Путь базовой директории (корень дерева).
+ * @param files - Массив путей файлов (относительно baseDir), которые должны быть отображены.
+ * @returns Многострочная строка с древовидным представлением структуры файлов.
+ */
+function formatFileTree(baseDir: string, files: string[]): string {
+  const lines: string[] = [];
+  const rootName = path.basename(path.resolve(baseDir));
+  // Добавляем корневую директорию
+  lines.push(`${rootName}/`);
+  const printedDirs = new Set<string>();
+  // Сортируем список файлов
+  files.sort((a, b) => a.localeCompare(b));
+  for (const filePath of files) {
+    const segments = filePath.split(path.sep);
+    // Выводим промежуточные директории, если еще не выведены
+    let currentPath = "";
+    for (let i = 0; i < segments.length - 1; i++) {
+      currentPath = currentPath
+        ? path.join(currentPath, segments[i])
+        : segments[i];
+      if (!printedDirs.has(currentPath)) {
+        printedDirs.add(currentPath);
+        const indent = "  ".repeat(i + 1); // отступ для уровня поддиректории
+        lines.push(`${indent}${segments[i]}/`);
+      }
+    }
+    // Выводим файл
+    const fileName = segments[segments.length - 1];
+    const fileIndent = "  ".repeat(segments.length);
+    lines.push(`${fileIndent}${fileName}`);
+  }
+  return lines.join("\n");
+}
+
+// Экспортируем функции, чтобы их можно было использовать программно при импорте модуля
+export { listFiles, readFilesContent, formatFileTree };
+
+==== File: tsconfig.json ====
+{
+  "compilerOptions": {
+
+    "lib": ["ESNext", "DOM"],
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "node",
+    "jsx": "react-jsx",
+
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "esModuleInterop": true,
+    "allowJs": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmitOnError": true,
+
+
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+
+
+    "declaration": true,
+    "sourceMap": true,
+    "removeComments": true,
+    "resolveJsonModule": true,
+    "strictFunctionTypes": true,
+    "strictPropertyInitialization": true
+  },
+  "include": [
+    "src/**/*"
+  ],
+  "exclude": [
+    "node_modules", "dist"
+  ]
+}
