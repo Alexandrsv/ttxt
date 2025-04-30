@@ -1,10 +1,10 @@
 {
   "name": "ttxt",
-  "version": "0.1.2",
+  "version": "0.1.4",
   "description": "CLI tool to merge project text files into one context or show file tree.",
   "type": "module",
   "bin": {
-    "context-mcp": "dist/index.js"
+    "ttxt": "dist/index.js"
   },
   "scripts": {
     "build": "tsc",

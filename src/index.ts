@@ -255,11 +255,7 @@ async function runCli() {
   await program.parseAsync(process.argv);
 }
 
-const isMainThread =
-  process.argv[1] && import.meta.url.endsWith(process.argv[1]);
-if (isMainThread) {
-  runCli();
-}
+void runCli();
 
 export { runCli, listFiles, readFilesContent, formatFileTree };
 
