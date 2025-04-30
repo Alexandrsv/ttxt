@@ -1,6 +1,6 @@
 {
   "name": "ttxt",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "CLI tool to merge project text files into one context or show file tree.",
   "type": "module",
   "bin": {

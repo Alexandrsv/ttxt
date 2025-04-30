@@ -12,36 +12,38 @@ import {
   DEFAULT_EXCLUDE_FILES,
 } from "./scanner.js";
 
+import packageJson from "../package.json" assert { type: "json" };
+
 async function runCli() {
   const program = new Command();
   program
     .name("context")
     .description(
-      "Merge text files from a project directory into one output or display the project file tree.",
+      "Merge text files from a project directory into one output or display the project file tree."
     )
-    .version("0.1.0");
+    .version(packageJson.version);
 
   program
     .argument(
       "[path]",
       "Path to project directory (default: current directory)",
-      ".",
+      "."
     )
     .option(
       "-e, --ext <extensions>",
       `Comma-separated extensions to include (default: "${DEFAULT_EXTENSIONS.join(",")}")`,
-      "",
+      ""
     )
     .option("-t, --tree", "Show project file tree instead of file contents")
     .option(
       "-o, --output <file>",
-      "Output file path (if not set, prints to stdout)",
+      "Output file path (if not set, prints to stdout)"
     )
     .option("--no-recursive", "Do not recurse into subdirectories")
     .option("--no-default-excludes", "Do not use default exclude presets")
     .option(
       "-i, --interactive",
-      "Interactive mode to choose options via prompts",
+      "Interactive mode to choose options via prompts"
     );
 
   program.action(async (dirPath: string, options: any) => {
@@ -163,7 +165,7 @@ async function runCli() {
           const ext = path.extname(fileName).toLowerCase();
           if (!scanOptions.extensions.includes(ext)) {
             console.error(
-              `The file "${fileName}" does not match the allowed extensions filter.`,
+              `The file "${fileName}" does not match the allowed extensions filter.`
             );
             process.exit(1);
           }
@@ -172,11 +174,11 @@ async function runCli() {
           const isExcluded = DEFAULT_EXCLUDE_FILES.some((pattern) =>
             pattern instanceof RegExp
               ? pattern.test(fileName)
-              : pattern === fileName,
+              : pattern === fileName
           );
           if (isExcluded) {
             console.error(
-              `The file "${fileName}" is excluded by default presets.`,
+              `The file "${fileName}" is excluded by default presets.`
             );
             process.exit(1);
           }
@@ -189,7 +191,7 @@ async function runCli() {
             await fs.promises.writeFile(
               path.resolve(options.output),
               treeOutput,
-              "utf-8",
+              "utf-8"
             );
           } else {
             console.log(treeOutput);
@@ -202,14 +204,14 @@ async function runCli() {
               await fs.promises.writeFile(
                 path.resolve(options.output),
                 outputText,
-                "utf-8",
+                "utf-8"
               );
             } else {
               process.stdout.write(outputText);
             }
           } catch (err) {
             console.error(
-              `Error: Could not read file "${fileName}": ${(err as Error).message}`,
+              `Error: Could not read file "${fileName}": ${(err as Error).message}`
             );
             process.exit(1);
           }
@@ -223,7 +225,7 @@ async function runCli() {
             await fs.promises.writeFile(
               path.resolve(options.output),
               treeStr,
-              "utf-8",
+              "utf-8"
             );
           } else {
             console.log(treeStr);
@@ -234,7 +236,7 @@ async function runCli() {
             await fs.promises.writeFile(
               path.resolve(options.output),
               combinedText,
-              "utf-8",
+              "utf-8"
             );
           } else {
             process.stdout.write(combinedText);
@@ -242,7 +244,7 @@ async function runCli() {
         }
       } else {
         console.error(
-          `Error: Path "${dirPath}" is neither a file nor a directory.`,
+          `Error: Path "${dirPath}" is neither a file nor a directory.`
         );
         process.exit(1);
       }
