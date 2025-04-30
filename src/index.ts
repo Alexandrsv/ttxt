@@ -44,10 +44,12 @@ async function runCli() {
     .option(
       "-i, --interactive",
       "Interactive mode to choose options via prompts"
-    );
+    )
+    .option("--ttxt <value>", "Start MCP server with TTXT capabilities");
 
   program.action(async (dirPath: string, options: any) => {
     // Интерактивный режим: запрос параметров у пользователя
+    const opts = program.opts();
     if (options.interactive) {
       const answers = await inquirer.prompt([
         {
@@ -255,10 +257,18 @@ async function runCli() {
   });
 
   await program.parseAsync(process.argv);
+
+  // Если указан параметр ttxt, запускаем MCP сервер
+  const options = program.opts();
+  if (options.ttxt !== undefined) {
+    const { run } = await import("./mcp-server.js");
+    await run({ ttxt: options.ttxt }).catch((err: any) => {
+      console.error(`Failed to start MCP server: ${(err as Error).message}`);
+      process.exit(1);
+    });
+  }
 }
 
 void runCli();
-
-export { runCli, listFiles, readFilesContent, formatFileTree };
 
 export default runCli;

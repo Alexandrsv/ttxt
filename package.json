@@ -1,6 +1,6 @@
 {
   "name": "ttxt",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "CLI tool to merge project text files into one context or show file tree.",
   "type": "module",
   "bin": {
@@ -9,12 +9,18 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
-    "publish": "npm publish --access public"
+    "ts:check": "tsc --noEmit --pretty",
+    "publish": "npm publish --access public",
+    "ttxt": "node ./dist/index.js",
+    "ttxt:mcp": "node ./dist/index.js --ttxt=true"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.10.2",
     "commander": "^13.1.0",
+    "glob": "^11.0.2",
     "inquirer": "^12.6.0",
-    "prettier": "^3.5.3"
+    "prettier": "^3.5.3",
+    "zod": "^3.24.3"
   },
   "devDependencies": {
     "@types/node": "^22.15.3",
