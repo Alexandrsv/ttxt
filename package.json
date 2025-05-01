@@ -12,7 +12,8 @@
     "ts:check": "tsc --noEmit --pretty",
     "publish": "npm publish --access public",
     "ttxt": "node ./dist/index.js",
-    "ttxt:mcp": "node ./dist/index.js --ttxt=true"
+    "ttxt:mcp": "node ./dist/index.js --mcp",
+    "dev": "tsc && node ./dist/index.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.10.2",

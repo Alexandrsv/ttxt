@@ -11,20 +11,27 @@ import { glob } from "glob"; // ← именованный экспорт glob :
 import * as fs from "fs/promises";
 import * as path from "path";
 
+// Читаем package.json для получения версии
+const packageJsonPath = new URL("../package.json", import.meta.url);
+const packageJson = JSON.parse(await fs.readFile(packageJsonPath, "utf-8"));
+
 /**
  * Создает и запускает MCP сервер для проекта
  */
-async function run(config: { ttxt?: string }) {
+async function run() {
   // Используем текущий рабочий каталог
   const projectDir = process.cwd();
 
-  console.log(
-    `Starting MCP server with TTXT capabilities for path: ${projectDir}`
-  );
+  console.log(`Starting TTXT MCP Server for path: ${projectDir}`);
 
-  // Настраиваем сервер с метаданными
+  // Настраиваем сервер с подробными метаданными
   const server = new Server(
-    { name: "ttxt-mcp-server", version: "0.1.0" },
+    {
+      name: "TTXT - Text Tree Extractor",
+      version: packageJson.version,
+      description:
+        "MCP сервер для анализа проектов и аггрегации кода. Позволяет извлекать, объединять и визуализировать структуру всех текстовых файлов проекта. Идеально подходит для анализа кодовой базы, создания документации и обучения языковых моделей на основе кода проекта.",
+    },
     { capabilities: { resources: {}, tools: {} } }
   );
 
@@ -110,7 +117,7 @@ export { run };
 
 // Запуск только если файл вызывается напрямую
 if (import.meta.url === `file://${process.argv[1]}`) {
-  run({}).catch((err) => {
+  run().catch((err) => {
     console.error(`MCP server error: ${err.message}`);
     process.exit(1);
   });
