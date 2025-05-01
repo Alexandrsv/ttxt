@@ -1,8 +1,17 @@
 import * as path from "node:path";
 import * as fs from "node:fs";
+import { isText } from "istextorbinary"; // Добавлено для проверки текстовых файлов
+import {
+  FileFilterOptions,
+  DEFAULT_EXTENSIONS,
+  shouldExcludeDir,
+  shouldExcludeFile,
+  createFilterOptions,
+} from "./filters.js";
 
 /**
- * Опции сканирования файлов.
+ * Опции сканирования файлов (устаревший интерфейс для обратной совместимости).
+ * @deprecated Используйте FileFilterOptions из filters.ts
  */
 export interface ScanOptions {
   /** Список расширений файлов для включения (напр. ['.ts','.js']), либо null для включения всех типов. */
@@ -11,30 +20,18 @@ export interface ScanOptions {
   recursive: boolean;
   /** Использовать ли пресет исключений по умолчанию. */
   useDefaultExcludes: boolean;
+  /** Опциональный пресет исключений, по умолчанию "node" */
+  preset?: "node" | "next" | "none";
+  /** Флаг для обработки всех файлов, вне зависимости от расширения */
+  includeAllFiles?: boolean; // Добавлено
 }
 
-/** Список расширений файлов по умолчанию, считающихся текстовыми кодовыми файлами. */
-export const DEFAULT_EXTENSIONS: string[] = [
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".cjs",
-  ".json",
-  ".prisma",
-  ".md",
-  ".mdx",
-  ".txt",
-  ".yml",
-  ".yaml",
-  ".html",
-  ".css",
-  ".scss",
-];
+// Реэкспортируем константы и типы из filters.ts для обратной совместимости
+export { DEFAULT_EXTENSIONS } from "./filters.js";
 
-/** Директории, исключаемые из сканирования по умолчанию (как правило, артефакты сборки или внешние зависимости). */
-export const DEFAULT_EXCLUDE_DIRS: string[] = [
+// Оставляем для обратной совместимости, но отмечаем как устаревшие
+/** @deprecated Используйте NODE_PRESET.excludeDirs из filters.ts */
+export const DEFAULT_EXCLUDE_DIRS = [
   "node_modules",
   ".git",
   ".next",
@@ -50,7 +47,7 @@ export const DEFAULT_EXCLUDE_DIRS: string[] = [
   ".vscode",
 ];
 
-/** Шаблоны имен файлов, исключаемых по умолчанию. */
+/** @deprecated Используйте NODE_PRESET.excludeFiles из filters.ts */
 export const DEFAULT_EXCLUDE_FILES: (string | RegExp)[] = [
   "package-lock.json",
   "pnpm-lock.yaml",
@@ -63,80 +60,79 @@ export const DEFAULT_EXCLUDE_FILES: (string | RegExp)[] = [
 ];
 
 /**
- * Рекурсивно собрать список файлов в директории по заданным критериям.
+ * Конвертирует устаревший формат ScanOptions в новый FileFilterOptions.
+ *
+ * @param options - Старый формат опций
+ * @returns Опции в новом формате
+ */
+function convertOptions(options: ScanOptions): FileFilterOptions {
+  if (!options.useDefaultExcludes) {
+    return {
+      extensions: options.extensions,
+      excludeDirs: [],
+      excludeFiles: [],
+      recursive: options.recursive,
+      includeAllFiles: options.includeAllFiles, // Добавлено
+    };
+  }
+
+  return createFilterOptions(
+    options.extensions,
+    options.recursive,
+    options.preset || "node",
+    options.includeAllFiles, // Добавлено
+  );
+}
+
+/**
+ * Рекурсивно собирает список файлов в директории по заданным критериям.
  *
  * @param dir - Путь к директории, которую нужно сканировать.
- * @param options - Опции фильтрации (допустимые расширения, рекурсия, исключения).
- * @param baseDir - Внутренний параметр, базовая директория для вычисления относительных путей (обычно равен dir при первом вызове).
+ * @param options - Опции фильтрации (можно использовать старый или новый формат).
+ * @param baseDir - Внутренний параметр, базовая директория для вычисления относительных путей.
  * @returns Промис, возвращающий массив путей файлов (относительно baseDir), удовлетворяющих критериям.
  */
 async function listFiles(
   dir: string,
-  options: ScanOptions,
+  options: ScanOptions | FileFilterOptions,
   baseDir: string = dir,
 ): Promise<string[]> {
+  // Конвертируем опции в новый формат, если они в старом формате
+  const filterOptions =
+    "useDefaultExcludes" in options ? convertOptions(options) : options;
+
   const results: string[] = [];
   try {
     const entries = await fs.promises.readdir(dir, { withFileTypes: true });
     // Сортируем, чтобы обеспечить детерминированный порядок обхода (по алфавиту)
     entries.sort((a, b) => a.name.localeCompare(b.name));
+
     for (const entry of entries) {
       const name = entry.name;
       const fullPath = path.join(dir, name);
+
       if (entry.isDirectory()) {
         // Обработка директории
-        if (!options.recursive) {
+        if (!filterOptions.recursive) {
           continue; // если рекурсия отключена, пропускаем все поддиректории
         }
-        if (options.useDefaultExcludes && DEFAULT_EXCLUDE_DIRS.includes(name)) {
+
+        if (shouldExcludeDir(fullPath, filterOptions)) {
           continue; // пропускаем эту папку, если она в списке исключений
         }
+
         // Рекурсивно обходим вложенную папку
-        const subFiles = await listFiles(fullPath, options, baseDir);
+        const subFiles = await listFiles(fullPath, filterOptions, baseDir);
         results.push(...subFiles);
       } else if (entry.isFile()) {
-        // Обработка файла
-        if (options.useDefaultExcludes) {
-          // Проверяем имя файла по всем шаблонам исключений
-          const isExcluded = DEFAULT_EXCLUDE_FILES.some((pattern) => {
-            return pattern instanceof RegExp
-              ? pattern.test(name)
-              : pattern === name;
-          });
-          if (isExcluded) {
-            continue;
-          }
+        // Проверяем файл по правилам фильтрации
+        if (!shouldExcludeFile(fullPath, filterOptions)) {
+          // Добавляем файл в результаты (относительный путь от baseDir)
+          const relPath = path.relative(baseDir, fullPath);
+          results.push(relPath);
         }
-        // Проверяем расширение по списку допустимых
-        const ext = path.extname(name).toLowerCase();
-        if (options.extensions && options.extensions.length > 0) {
-          // Включаем файл только если его расширение есть в списке разрешённых
-          if (!options.extensions.includes(ext)) continue;
-        } else if (options.extensions === null) {
-          // null означает "все файлы", но все же пропустим очевидно бинарные по расширению
-          const binaryExts = [
-            ".png",
-            ".jpg",
-            ".jpeg",
-            ".gif",
-            ".bmp",
-            ".ico",
-            ".pdf",
-            ".zip",
-            ".tar",
-            ".gz",
-            ".exe",
-            ".dll",
-          ];
-          if (binaryExts.includes(ext)) {
-            continue;
-          }
-        }
-        // Добавляем файл в результаты (относительный путь от baseDir)
-        const relPath = path.relative(baseDir, fullPath);
-        results.push(relPath);
       } else if (entry.isSymbolicLink()) {
-        // Символические ссылки можно пропустить, чтобы избежать циклов
+        // Символические ссылки пропускаем, чтобы избежать циклов
       }
     }
   } catch (err) {
@@ -159,11 +155,19 @@ async function listFiles(
 async function readFilesContent(
   baseDir: string,
   files: string[],
+  options: ScanOptions | FileFilterOptions,
 ): Promise<string> {
   let combined = "";
   for (const file of files) {
     const fullPath = path.join(baseDir, file);
     try {
+      if (!("includeAllFiles" in options) || !options.includeAllFiles) {
+        const buffer = await fs.promises.readFile(fullPath);
+        if (!isText(null, buffer)) { // Исправлено: добавлен первый аргумент null
+          console.warn(`Skipping non-text file: ${file}`);
+          continue;
+        }
+      }
       const content = await fs.promises.readFile(fullPath, "utf-8");
       // Добавляем заголовок с именем файла
       combined += `\n==== File: ${file} ====\n`;
