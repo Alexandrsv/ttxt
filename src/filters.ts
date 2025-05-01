@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import { PRESET_REGISTRY, PresetKey } from "./presetRegistry.js";
 
 /**
  * Интерфейс для настроек фильтрации файлов
@@ -187,20 +188,11 @@ export function shouldExcludeDir(
 export function createFilterOptions(
   extensions: string[] | null = DEFAULT_EXTENSIONS,
   recursive: boolean = true,
-  preset: "node" | "next" | "none" = "node",
+  preset: PresetKey = "node",
   includeAllFiles: boolean = false, // Добавлено
 ): FileFilterOptions {
-  // Выбираем пресет исключений
-  let excludeDirs: string[] = [];
-  let excludeFiles: (string | RegExp)[] = [];
-
-  if (preset === "node") {
-    excludeDirs = [...NODE_PRESET.excludeDirs];
-    excludeFiles = [...NODE_PRESET.excludeFiles];
-  } else if (preset === "next") {
-    excludeDirs = [...NEXT_PRESET.excludeDirs];
-    excludeFiles = [...NEXT_PRESET.excludeFiles];
-  }
+  let excludeDirs = PRESET_REGISTRY[preset].excludeDirs;
+  let excludeFiles = PRESET_REGISTRY[preset].excludeFiles;
 
   return {
     extensions,

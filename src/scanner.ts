@@ -2,12 +2,29 @@ import * as path from "node:path";
 import * as fs from "node:fs";
 import { isText } from "istextorbinary"; // Добавлено для проверки текстовых файлов
 import {
-  FileFilterOptions,
   DEFAULT_EXTENSIONS,
+  FileFilterOptions,
   shouldExcludeDir,
   shouldExcludeFile,
-  createFilterOptions,
 } from "./filters.js";
+import { PRESET_REGISTRY, PresetKey } from "./presetRegistry.js";
+
+/**
+ * Программа для сканирования файловой системы с возможностью фильтрации.
+ *
+ * Возможности:
+ * - Рекурсивный обход директорий.
+ * - Исключение файлов и папок по пресетам.
+ * - Чтение и объединение содержимого текстовых файлов.
+ * - Формирование древовидной структуры файлов.
+ *
+ * Доступные пресеты:
+ * - node: Исключает файлы и папки, связанные с Node.js.
+ * - next: Исключает файлы и папки, связанные с Next.js.
+ * - python: Исключает файлы и папки, связанные с Python.
+ *
+ * Используйте ключи пресетов: ${Object.keys(PRESET_REGISTRY).join(", ")}.
+ */
 
 /**
  * Опции сканирования файлов (устаревший интерфейс для обратной совместимости).
@@ -21,43 +38,13 @@ export interface ScanOptions {
   /** Использовать ли пресет исключений по умолчанию. */
   useDefaultExcludes: boolean;
   /** Опциональный пресет исключений, по умолчанию "node" */
-  preset?: "node" | "next" | "none";
+  preset?: PresetKey | "none";
   /** Флаг для обработки всех файлов, вне зависимости от расширения */
   includeAllFiles?: boolean; // Добавлено
 }
 
 // Реэкспортируем константы и типы из filters.ts для обратной совместимости
 export { DEFAULT_EXTENSIONS } from "./filters.js";
-
-// Оставляем для обратной совместимости, но отмечаем как устаревшие
-/** @deprecated Используйте NODE_PRESET.excludeDirs из filters.ts */
-export const DEFAULT_EXCLUDE_DIRS = [
-  "node_modules",
-  ".git",
-  ".next",
-  "coverage",
-  ".turbo",
-  "dist",
-  ".output",
-  ".vercel",
-  "build",
-  "__tests__",
-  ".bun",
-  ".idea",
-  ".vscode",
-];
-
-/** @deprecated Используйте NODE_PRESET.excludeFiles из filters.ts */
-export const DEFAULT_EXCLUDE_FILES: (string | RegExp)[] = [
-  "package-lock.json",
-  "pnpm-lock.yaml",
-  "yarn.lock",
-  /^\.env/, // .env, .env.local и т.д. (файлы окружения)
-  /\.d\.ts$/, // файлы с окончанием .d.ts (сгенерированные декларации)
-  /\.map$/, // sourcemap файлы
-  /\.test\./, // файлы, содержащие .test. в имени (тесты)
-  /\.spec\./, // файлы, содержащие .spec. в имени (тесты)
-];
 
 /**
  * Конвертирует устаревший формат ScanOptions в новый FileFilterOptions.
@@ -76,12 +63,18 @@ function convertOptions(options: ScanOptions): FileFilterOptions {
     };
   }
 
-  return createFilterOptions(
-    options.extensions,
-    options.recursive,
-    options.preset || "node",
-    options.includeAllFiles, // Добавлено
-  );
+  const presetKey: PresetKey =
+    !options.preset || options.preset === "none" ? "node" : options.preset;
+
+  const preset = PRESET_REGISTRY[presetKey];
+
+  return {
+    extensions: options.extensions,
+    excludeDirs: preset.excludeDirs,
+    excludeFiles: preset.excludeFiles,
+    recursive: options.recursive,
+    includeAllFiles: options.includeAllFiles,
+  };
 }
 
 /**
@@ -148,9 +141,7 @@ async function listFiles(
  * Прочитать содержимое всех указанных файлов и объединить его в одну строку.
  * Перед содержимым каждого файла добавляется заголовок с именем файла.
  *
- * @param baseDir - Базовая директория, относительно которой указаны пути файлов.
- * @param files - Массив путей файлов (относительно baseDir) для чтения.
- * @returns Объединённый текст всех файлов.
+
  */
 async function readFilesContent(
   baseDir: string,
@@ -163,7 +154,8 @@ async function readFilesContent(
     try {
       if (!("includeAllFiles" in options) || !options.includeAllFiles) {
         const buffer = await fs.promises.readFile(fullPath);
-        if (!isText(null, buffer)) { // Исправлено: добавлен первый аргумент null
+        if (!isText(null, buffer)) {
+          // Исправлено: добавлен первый аргумент null
           console.warn(`Skipping non-text file: ${file}`);
           continue;
         }

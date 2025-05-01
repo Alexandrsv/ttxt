@@ -9,6 +9,7 @@ import {
   createFilterOptions,
   FileFilterOptions,
 } from "./filters.js";
+import { presetKeys } from "./presetRegistry.js";
 
 // Читаем package.json напрямую вместо импорта
 const packageJsonPath = new URL("../package.json", import.meta.url);
@@ -19,7 +20,7 @@ async function runCli() {
   program
     .name("ToTXT")
     .description(
-      "Merge text files from a project directory into one output or display the project file tree."
+      "Merge text files from a project directory into one output or display the project file tree.",
     )
     .version(packageJson.version);
 
@@ -27,34 +28,34 @@ async function runCli() {
     .argument(
       "[path]",
       "Path to project directory (default: current directory)",
-      "."
+      ".",
     )
     .option(
       "-e, --ext <extensions>",
       `Comma-separated extensions to include (default: "${DEFAULT_EXTENSIONS.join(",")}")`,
-      ""
+      "",
     )
     .option("-t, --tree", "Show project file tree instead of file contents")
     .option(
       "-o, --output <file>",
-      "Output file path (if not set, prints to stdout)"
+      "Output file path (if not set, prints to stdout)",
     )
     .option("--no-recursive", "Do not recurse into subdirectories")
     .option("--no-filters", "Do not use any exclude filters")
     .option(
       "--preset <preset>",
-      "Use predefined preset for filters: node (default), next, or none",
-      "node"
+      `Use predefined preset for filters: ${presetKeys.join(", ")}`,
+      "node",
     )
     .option(
       "-i, --interactive",
-      "Interactive mode to choose options via prompts"
+      "Interactive mode to choose options via prompts",
     )
     .option("--include-all-files", "Process all files regardless of extensions") // Добавлено
     .option(
       "--exclude-dirs <directories>",
       "Comma-separated directories to exclude",
-      ""
+      "",
     );
 
   await program.parseAsync(process.argv);
@@ -164,9 +165,7 @@ async function runCli() {
           .split(",")
           .map((e: string) => {
             e = e.trim();
-            return e.startsWith(".")
-              ? e.toLowerCase()
-              : "." + e.toLowerCase();
+            return e.startsWith(".") ? e.toLowerCase() : "." + e.toLowerCase();
           })
           .filter((e: string) => e);
       }
@@ -183,14 +182,17 @@ async function runCli() {
       allowedExts,
       options.recursive !== false,
       options.filters === false ? "none" : options.preset || "node",
-      options.includeAllFiles || false // Добавлено
+      options.includeAllFiles || false, // Добавлено
     );
 
     // Добавляем пользовательские исключения директорий из опции --exclude-dirs
     if (options.excludeDirs) {
       filterOptions.excludeDirs = [
         ...filterOptions.excludeDirs,
-        ...options.excludeDirs.split(",").map((dir: string) => dir.trim()).filter((dir: string) => dir),
+        ...options.excludeDirs
+          .split(",")
+          .map((dir: string) => dir.trim())
+          .filter((dir: string) => dir),
       ];
     }
 
@@ -205,10 +207,7 @@ async function runCli() {
           if (options.filters === false) return false;
 
           // Проверяем по расширению
-          if (
-            filterOptions.extensions &&
-            filterOptions.extensions.length > 0
-          ) {
+          if (filterOptions.extensions && filterOptions.extensions.length > 0) {
             const ext = path.extname(fileName).toLowerCase();
             if (!filterOptions.extensions.includes(ext)) {
               return true;
@@ -219,7 +218,7 @@ async function runCli() {
           return filterOptions.excludeFiles.some((pattern) =>
             pattern instanceof RegExp
               ? pattern.test(fileName)
-              : pattern === fileName
+              : pattern === fileName,
           );
         })();
 
@@ -236,7 +235,7 @@ async function runCli() {
             await fs.promises.writeFile(
               path.resolve(options.output),
               treeOutput,
-              "utf-8"
+              "utf-8",
             );
           } else {
             console.log(treeOutput);
@@ -249,25 +248,21 @@ async function runCli() {
               await fs.promises.writeFile(
                 path.resolve(options.output),
                 outputText,
-                "utf-8"
+                "utf-8",
               );
             } else {
               process.stdout.write(outputText);
             }
           } catch (err) {
             console.error(
-              `Error: Could not read file "${fileName}": ${(err as Error).message}`
+              `Error: Could not read file "${fileName}": ${(err as Error).message}`,
             );
             process.exit(1);
           }
         }
       } else if (stats.isDirectory()) {
         // Обработка директории - используем унифицированную логику
-        const fileList = await listFiles(
-          targetPath,
-          filterOptions,
-          targetPath
-        );
+        const fileList = await listFiles(targetPath, filterOptions, targetPath);
 
         if (options.tree) {
           const treeStr = formatFileTree(targetPath, fileList);
@@ -275,7 +270,7 @@ async function runCli() {
             await fs.promises.writeFile(
               path.resolve(options.output),
               treeStr,
-              "utf-8"
+              "utf-8",
             );
           } else {
             console.log(treeStr);
@@ -284,13 +279,13 @@ async function runCli() {
           const combinedContent = await readFilesContent(
             targetPath,
             fileList,
-            filterOptions
+            filterOptions,
           );
           if (options.output) {
             await fs.promises.writeFile(
               path.resolve(options.output),
               combinedContent,
-              "utf-8"
+              "utf-8",
             );
           } else {
             process.stdout.write(combinedContent);
@@ -298,7 +293,7 @@ async function runCli() {
         }
       } else {
         console.error(
-          `Error: Path "${dirPath}" is neither a file nor a directory.`
+          `Error: Path "${dirPath}" is neither a file nor a directory.`,
         );
         process.exit(1);
       }
