@@ -153,11 +153,8 @@ async function runCli() {
 
     // Разбираем опцию --ext (если не интерактив, она приходит как строка)
     let allowedExts: string[] | null;
-    if (
-      typeof options.extensions === "string" &&
-      options.extensions.length > 0
-    ) {
-      const extStr = options.extensions;
+    if (typeof options.ext === "string" && options.ext.length > 0) {
+      const extStr = options.ext;
       if (extStr === "*" || extStr.toLowerCase() === "all") {
         allowedExts = null;
       } else {
@@ -169,7 +166,7 @@ async function runCli() {
           })
           .filter((e: string) => e);
       }
-    } else if (options.extensions === "") {
+    } else if (options.ext === "") {
       // Если опция не указана (пустая строка по умолчанию), используем дефолт
       allowedExts = DEFAULT_EXTENSIONS.slice();
     } else {

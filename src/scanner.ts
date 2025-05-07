@@ -3,9 +3,10 @@ import * as fs from "node:fs";
 import { isText } from "istextorbinary"; // Добавлено для проверки текстовых файлов
 import {
   DEFAULT_EXTENSIONS,
+  BINARY_EXTENSIONS,
   FileFilterOptions,
   shouldExcludeDir,
-  shouldExcludeFile,
+  // shouldExcludeFile, // Закомментировано из-за конфликта с собственной реализацией
 } from "./filters.js";
 import { PRESET_REGISTRY, PresetKey } from "./presetRegistry.js";
 
@@ -88,7 +89,7 @@ function convertOptions(options: ScanOptions): FileFilterOptions {
 async function listFiles(
   dir: string,
   options: ScanOptions | FileFilterOptions,
-  baseDir: string = dir,
+  baseDir: string = dir
 ): Promise<string[]> {
   // Конвертируем опции в новый формат, если они в старом формате
   const filterOptions =
@@ -130,7 +131,7 @@ async function listFiles(
     }
   } catch (err) {
     console.error(
-      `Warning: Could not read directory ${dir}: ${(err as Error).message}`,
+      `Warning: Could not read directory ${dir}: ${(err as Error).message}`
     );
     // Если нет доступа к папке, выводим предупреждение и продолжаем
   }
@@ -146,7 +147,7 @@ async function listFiles(
 async function readFilesContent(
   baseDir: string,
   files: string[],
-  options: ScanOptions | FileFilterOptions,
+  options: ScanOptions | FileFilterOptions
 ): Promise<string> {
   let combined = "";
   for (const file of files) {
@@ -170,7 +171,7 @@ async function readFilesContent(
       }
     } catch (err) {
       console.error(
-        `Warning: Could not read file ${fullPath}: ${(err as Error).message}`,
+        `Warning: Could not read file ${fullPath}: ${(err as Error).message}`
       );
       // При ошибке чтения файла – предупреждение, файл пропускается
     }
@@ -214,6 +215,48 @@ function formatFileTree(baseDir: string, files: string[]): string {
     lines.push(`${fileIndent}${fileName}`);
   }
   return lines.join("\n");
+}
+
+/**
+ * Функция для проверки, должен ли файл быть исключен на основе заданных фильтров
+ *
+ * @param filePath - Путь к файлу
+ * @param options - Опции фильтрации
+ * @returns true если файл должен быть исключен, false в противном случае
+ */
+export function shouldExcludeFile(
+  filePath: string,
+  options: FileFilterOptions
+): boolean {
+  const fileName = path.basename(filePath);
+  const ext = path.extname(fileName).toLowerCase();
+
+  // Если указаны расширения для включения и текущее расширение не входит в список,
+  // то файл должен быть исключен
+  if (
+    options.extensions &&
+    options.extensions.length > 0 &&
+    !options.includeAllFiles
+  ) {
+    if (!options.extensions.includes(ext)) {
+      return true;
+    }
+  } else if (options.extensions === null && !options.includeAllFiles) {
+    // Если все типы файлов разрешены (options.extensions === null),
+    // всё равно исключаем бинарные, если не установлен includeAllFiles
+    if (BINARY_EXTENSIONS.includes(ext)) {
+      return true;
+    }
+  }
+
+  // Проверка по шаблонам исключений файлов
+  const isExcluded = options.excludeFiles.some((pattern) => {
+    return pattern instanceof RegExp
+      ? pattern.test(fileName)
+      : pattern === fileName;
+  });
+
+  return isExcluded;
 }
 
 // Экспортируем функции, чтобы их можно было использовать программно при импорте модуля

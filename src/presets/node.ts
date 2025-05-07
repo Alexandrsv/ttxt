@@ -26,4 +26,18 @@ export const NODE_PRESET = {
     /\.d\.ts$/,
     /\.map$/,
   ],
+  defaultExtensions: [
+    ".js",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".json",
+    ".md",
+    ".mdx",
+    ".txt",
+    ".vue",
+    ".svelte",
+    ".astro",
+    ".mdc",
+  ],
 };
