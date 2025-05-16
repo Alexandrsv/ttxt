@@ -28,34 +28,34 @@ async function runCli() {
     .argument(
       "[path]",
       "Path to project directory (default: current directory)",
-      ".",
+      "."
     )
     .option(
       "-e, --ext <extensions>",
       `Comma-separated extensions to include (default: "${DEFAULT_EXTENSIONS.join(",")}")`,
-      "",
+      ""
     )
     .option("-t, --tree", "Show project file tree instead of file contents")
     .option(
       "-o, --output <file>",
-      "Output file path (if not set, prints to stdout)",
+      "Output file path (if not set, prints to stdout)"
     )
     .option("--no-recursive", "Do not recurse into subdirectories")
     .option("--no-filters", "Do not use any exclude filters")
     .option(
       "--preset <preset>",
       `Use predefined preset for filters: ${presetKeys.join(", ")}`,
-      "node",
+      "node"
     )
     .option(
       "-i, --interactive",
-      "Interactive mode to choose options via prompts",
+      "Interactive mode to choose options via prompts"
     )
     .option("--include-all-files", "Process all files regardless of extensions") // Добавлено
     .option(
-      "--exclude-dirs <directories>",
+      "-x, --exclude-dirs <directories>",
       "Comma-separated directories to exclude",
-      "",
+      ""
     );
 
   await program.parseAsync(process.argv);

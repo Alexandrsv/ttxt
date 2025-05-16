@@ -58,7 +58,7 @@ describe("ttxt CLI exclude-dirs tests", () => {
   // Тест для проверки исключения одной директории
   it("should exclude single directory with --exclude-dirs flag", async () => {
     const { stdout } = await execPromise(
-      `node dist/index.js --no-filters --exclude-dirs lib ${excludeDirsTestDir}`,
+      `node dist/index.js --no-filters --exclude-dirs lib ${excludeDirsTestDir}`
     );
 
     // Должен включать основные файлы и файлы из неисключенных директорий
@@ -74,7 +74,7 @@ describe("ttxt CLI exclude-dirs tests", () => {
   // Тест для проверки исключения нескольких директорий
   it("should exclude multiple directories with --exclude-dirs flag", async () => {
     const { stdout } = await execPromise(
-      `node dist/index.js --no-filters --exclude-dirs lib,docs ${excludeDirsTestDir}`,
+      `node dist/index.js --no-filters --exclude-dirs lib,docs ${excludeDirsTestDir}`
     );
 
     // Должен включать основные файлы и файлы из неисключенных директорий
@@ -85,5 +85,32 @@ describe("ttxt CLI exclude-dirs tests", () => {
     // Не должен включать файлы из исключенных директорий
     expect(stdout).not.toContain("==== File: lib/helper.js ====");
     expect(stdout).not.toContain("==== File: docs/README.md ====");
+  });
+
+  // Тест для проверки исключения директорий с одинаковым именем на разных уровнях
+  it("should exclude all directories with the same name at different levels", async () => {
+    // Создаём вложенную папку lib внутри utils, если её нет
+    const nestedLibDir = path.join(excludeDirsTestDir, "utils", "lib");
+    if (!fs.existsSync(nestedLibDir)) {
+      fs.mkdirSync(nestedLibDir, { recursive: true });
+    }
+    fs.writeFileSync(
+      path.join(nestedLibDir, "nested-helper.js"),
+      "function nestedHelper() { return false; }"
+    );
+
+    const { stdout } = await execPromise(
+      `node dist/index.js --no-filters --exclude-dirs lib ${excludeDirsTestDir}`
+    );
+
+    // Должен включать основные файлы и файлы из неисключенных директорий
+    expect(stdout).toContain("==== File: main.js ====");
+    expect(stdout).toContain("==== File: config.json ====");
+    expect(stdout).toContain("==== File: utils/formatter.js ====");
+    expect(stdout).toContain("==== File: docs/README.md ====");
+
+    // Не должен включать файлы из всех директорий с именем lib
+    expect(stdout).not.toContain("==== File: lib/helper.js ====");
+    expect(stdout).not.toContain("==== File: utils/lib/nested-helper.js ====");
   });
 });
