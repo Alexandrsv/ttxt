@@ -11,8 +11,6 @@ export const NODE_PRESET = {
     "coverage",
     ".turbo",
     "~",
-    ".idea",
-    ".vscode",
     ".bun",
     ".yarn",
     ".pnpm",

@@ -1,311 +1,163 @@
 #!/usr/bin/env node
-import { Command } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
+import { readFileSync } from "node:fs";
+import { lstat, realpath, stat, writeFile } from "node:fs/promises";
 import * as path from "node:path";
-import * as fs from "node:fs";
-import inquirer from "inquirer";
 import { listFiles, readFilesContent, formatFileTree } from "./scanner.js";
-import {
-  DEFAULT_EXTENSIONS,
-  createFilterOptions,
-  FileFilterOptions,
-} from "./filters.js";
-import { presetKeys } from "./presetRegistry.js";
+import { DEFAULT_EXTENSIONS, createFilterOptions, shouldExcludeFile } from "./filters.js";
+import { PRESET_REGISTRY, presetKeys, type PresetKey } from "./presetRegistry.js";
+import { configureInteractively, useRussianMenu } from "./interactive.js";
 
-// Читаем package.json напрямую вместо импорта
-const packageJsonPath = new URL("../package.json", import.meta.url);
-const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, "utf-8"));
+const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
-async function runCli() {
-  const program = new Command();
-  program
-    .name("ToTXT")
-    .description(
-      "Merge text files from a project directory into one output or display the project file tree.",
-    )
-    .version(packageJson.version);
-
-  program
-    .argument(
-      "[path]",
-      "Path to project directory (default: current directory)",
-      "."
-    )
-    .option(
-      "-e, --ext <extensions>",
-      `Comma-separated extensions to include (default: "${DEFAULT_EXTENSIONS.join(",")}")`,
-      ""
-    )
-    .option("-t, --tree", "Show project file tree instead of file contents")
-    .option(
-      "-o, --output <file>",
-      "Output file path (if not set, prints to stdout)"
-    )
-    .option("--no-recursive", "Do not recurse into subdirectories")
-    .option("--no-filters", "Do not use any exclude filters")
-    .option(
-      "--preset <preset>",
-      `Use predefined preset for filters: ${presetKeys.join(", ")}`,
-      "node"
-    )
-    .option(
-      "-i, --interactive",
-      "Interactive mode to choose options via prompts"
-    )
-    .option("--include-all-files", "Process all files regardless of extensions") // Добавлено
-    .option(
-      "-x, --exclude-dirs <directories>",
-      "Comma-separated directories to exclude",
-      ""
-    );
-
-  await program.parseAsync(process.argv);
-  const opts = program.opts();
-
-  program.action(async (dirPath: string, options: any) => {
-    // Интерактивный режим: запрос параметров у пользователя
-    if (options.interactive) {
-      const answers = await inquirer.prompt([
-        {
-          type: "input",
-          name: "dir",
-          message: "Directory to scan:",
-          default: dirPath || ".",
-        },
-        {
-          type: "input",
-          name: "extensions",
-          message:
-            'File extensions to include (comma-separated, or "*" for all):',
-          default: options.ext || DEFAULT_EXTENSIONS.join(","),
-        },
-        {
-          type: "confirm",
-          name: "recursive",
-          message: "Include subdirectories?",
-          default: options.recursive !== false, // true, если не был указан --no-recursive
-        },
-        {
-          type: "list",
-          name: "preset",
-          message: "Choose exclusion preset:",
-          choices: [
-            { name: "Node.js (exclude node_modules, etc.)", value: "node" },
-            {
-              name: "Next.js (exclude node_modules, .next, etc.)",
-              value: "next",
-            },
-            { name: "No exclusions", value: "none" },
-          ],
-          default: options.preset || "node",
-          when: () => options.filters !== false,
-        },
-        {
-          type: "confirm",
-          name: "tree",
-          message: "Show file tree instead of file contents?",
-          default: options.tree || false,
-        },
-        {
-          type: "input",
-          name: "output",
-          message: "Output file (leave blank to output to console):",
-          default: options.output || "",
-        },
-      ]);
-      // Применяем ответы к options
-      dirPath = answers.dir;
-      options.tree = answers.tree;
-      options.output = answers.output || null;
-      options.recursive = answers.recursive;
-      if (options.filters !== false) {
-        options.preset = answers.preset;
-      }
-
-      // Обработка ответа по расширениям
-      const extAns: string = answers.extensions;
-      if (extAns.trim() === "" || extAns.toLowerCase().trim() === "default") {
-        options.extensions = DEFAULT_EXTENSIONS.slice();
-      } else if (
-        extAns.trim() === "*" ||
-        extAns.toLowerCase().trim() === "all"
-      ) {
-        options.extensions = null;
-      } else {
-        options.extensions = extAns.split(",").map((ext) => {
-          ext = ext.trim();
-          return ext.startsWith(".")
-            ? ext.toLowerCase()
-            : "." + ext.toLowerCase();
-        });
-      }
-    }
-
-    // Вычисляем абсолютный путь к целевой директории/файлу
-    const targetPath = path.resolve(dirPath);
-    let stats: fs.Stats;
-    try {
-      stats = await fs.promises.lstat(targetPath);
-    } catch (err) {
-      console.error(`Error: Path "${dirPath}" not found or inaccessible.`);
-      process.exit(1);
-      return;
-    }
-
-    // Разбираем опцию --ext (если не интерактив, она приходит как строка)
-    let allowedExts: string[] | null;
-    if (typeof options.ext === "string" && options.ext.length > 0) {
-      const extStr = options.ext;
-      if (extStr === "*" || extStr.toLowerCase() === "all") {
-        allowedExts = null;
-      } else {
-        allowedExts = extStr
-          .split(",")
-          .map((e: string) => {
-            e = e.trim();
-            return e.startsWith(".") ? e.toLowerCase() : "." + e.toLowerCase();
-          })
-          .filter((e: string) => e);
-      }
-    } else if (options.ext === "") {
-      // Если опция не указана (пустая строка по умолчанию), используем дефолт
-      allowedExts = DEFAULT_EXTENSIONS.slice();
-    } else {
-      // Если интерактивный режим уже установил options.extensions как массив или null
-      allowedExts = options.extensions ?? DEFAULT_EXTENSIONS.slice();
-    }
-
-    // Создаем опции фильтрации в новом формате
-    const filterOptions: FileFilterOptions = createFilterOptions(
-      allowedExts,
-      options.recursive !== false,
-      options.filters === false ? "none" : options.preset || "node",
-      options.includeAllFiles || false, // Добавлено
-    );
-
-    // Добавляем пользовательские исключения директорий из опции --exclude-dirs
-    if (options.excludeDirs) {
-      filterOptions.excludeDirs = [
-        ...filterOptions.excludeDirs,
-        ...options.excludeDirs
-          .split(",")
-          .map((dir: string) => dir.trim())
-          .filter((dir: string) => dir),
-      ];
-    }
-
-    try {
-      if (stats.isFile()) {
-        // Обработка случая, когда указанный путь – одиночный файл
-        const fileName = path.basename(targetPath);
-
-        // Проверяем файл по правилам фильтрации
-        const fileShouldBeExcluded = (() => {
-          // Если фильтры отключены, всегда включаем файл
-          if (options.filters === false) return false;
-
-          // Проверяем по расширению
-          if (filterOptions.extensions && filterOptions.extensions.length > 0) {
-            const ext = path.extname(fileName).toLowerCase();
-            if (!filterOptions.extensions.includes(ext)) {
-              return true;
-            }
-          }
-
-          // Проверяем по шаблонам исключений
-          return filterOptions.excludeFiles.some((pattern) =>
-            pattern instanceof RegExp
-              ? pattern.test(fileName)
-              : pattern === fileName,
-          );
-        })();
-
-        if (fileShouldBeExcluded) {
-          console.error(`The file "${fileName}" is excluded by filters.`);
-          process.exit(1);
-        }
-
-        // Если файл допущен, читаем его или показываем в дереве
-        if (options.tree) {
-          // Для одного файла дерево – это просто имя файла
-          const treeOutput = fileName;
-          if (options.output) {
-            await fs.promises.writeFile(
-              path.resolve(options.output),
-              treeOutput,
-              "utf-8",
-            );
-          } else {
-            console.log(treeOutput);
-          }
-        } else {
-          try {
-            const content = await fs.promises.readFile(targetPath, "utf-8");
-            const outputText = `==== File: ${fileName} ====\n` + content;
-            if (options.output) {
-              await fs.promises.writeFile(
-                path.resolve(options.output),
-                outputText,
-                "utf-8",
-              );
-            } else {
-              process.stdout.write(outputText);
-            }
-          } catch (err) {
-            console.error(
-              `Error: Could not read file "${fileName}": ${(err as Error).message}`,
-            );
-            process.exit(1);
-          }
-        }
-      } else if (stats.isDirectory()) {
-        // Обработка директории - используем унифицированную логику
-        const fileList = await listFiles(targetPath, filterOptions, targetPath);
-
-        if (options.tree) {
-          const treeStr = formatFileTree(targetPath, fileList);
-          if (options.output) {
-            await fs.promises.writeFile(
-              path.resolve(options.output),
-              treeStr,
-              "utf-8",
-            );
-          } else {
-            console.log(treeStr);
-          }
-        } else {
-          const combinedContent = await readFilesContent(
-            targetPath,
-            fileList,
-            filterOptions,
-          );
-          if (options.output) {
-            await fs.promises.writeFile(
-              path.resolve(options.output),
-              combinedContent,
-              "utf-8",
-            );
-          } else {
-            process.stdout.write(combinedContent);
-          }
-        }
-      } else {
-        console.error(
-          `Error: Path "${dirPath}" is neither a file nor a directory.`,
-        );
-        process.exit(1);
-      }
-    } catch (err) {
-      console.error(`Error: ${(err as Error).message}`);
-      process.exit(1);
-    }
-  });
-
-  // Явно запускаем командный интерфейс с текущими аргументами
-  await program.parseAsync(process.argv);
+export interface ExportOptions {
+  source: string;
+  extensions: string;
+  recursive: boolean;
+  presets: PresetKey[];
+  excludeDirs: string;
+  tree: boolean;
+  output: string;
+  includeAllFiles: boolean;
 }
 
-// Вызов основной функции
-runCli().catch((err) => {
-  console.error(`Critical error: ${err.message}`);
-  process.exit(1);
+export function commaList(value: string) {
+  return value.split(",").map((item) => item.trim()).filter(Boolean);
+}
+
+function collectPresets(value: string, previous: PresetKey[] = []): PresetKey[] {
+  const keys = commaList(value);
+  if (keys.length === 1 && keys[0] === "none") return [];
+  if (!keys.length || keys.some((key) => !Object.hasOwn(PRESET_REGISTRY, key))) {
+    throw new InvalidArgumentError(`Choose from ${presetKeys.join(", ")} or none.`);
+  }
+  return [...new Set([...previous, ...(keys as PresetKey[])])];
+}
+
+function includeExtensions(options: ExportOptions): string[] | null {
+  const input = options.extensions.trim().toLowerCase();
+  if (input === "*" || input === "all" || options.includeAllFiles) return null;
+  if (input && input !== "default") {
+    const extensions = commaList(input);
+    if (!extensions.length) throw new Error("Specify at least one extension.");
+    return extensions.map((extension) => extension.startsWith(".") ? extension : "." + extension);
+  }
+  const defaults = options.presets.flatMap((preset) => PRESET_REGISTRY[preset].defaultExtensions);
+  if (!options.presets.length || options.presets.includes("node") || options.presets.includes("next")) {
+    defaults.push(...DEFAULT_EXTENSIONS);
+  }
+  return [...new Set(defaults)];
+}
+
+async function exportFiles(options: ExportOptions, interactive: boolean, russianMenu: boolean) {
+  const source = await realpath(options.source);
+  const sourceStats = await stat(source);
+  const singleFile = sourceStats.isFile();
+  if (!singleFile && !sourceStats.isDirectory()) throw new Error("Choose a file or directory.");
+
+  const output = options.output ? path.resolve(options.output) : null;
+  const outputPath = output
+    ? path.join(await realpath(path.dirname(output)), path.basename(output))
+    : null;
+  const outputStats = outputPath ? await lstat(outputPath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
+  }) : undefined;
+  if (outputStats && (!outputStats.isFile() || outputStats.nlink > 1)) {
+    throw new Error("Choose an output path that is a regular file without links.");
+  }
+  if (singleFile && source === outputPath) {
+    throw new Error("The output path points to the source file.");
+  }
+
+  const root = singleFile ? path.dirname(source) : source;
+  const filters = createFilterOptions(
+    includeExtensions(options),
+    options.recursive,
+    options.presets,
+    options.includeAllFiles,
+    commaList(options.excludeDirs).map((dir) =>
+      path.normalize(dir).replaceAll(path.sep, "/").replace(/\/$/, ""),
+    ),
+  );
+  const filename = path.basename(source);
+  if (singleFile && shouldExcludeFile(filename, filters)) {
+    throw new Error(`The file "${filename}" is excluded by filters.`);
+  }
+  const files = singleFile ? [filename] : await listFiles(root, filters);
+  const selected = files.filter((file) => path.join(root, file) !== outputPath);
+
+  const result = options.tree
+    ? { content: singleFile ? filename : formatFileTree(root, selected), count: selected.length }
+    : await readFilesContent(root, selected, singleFile);
+  if (!result.count) {
+    console.error("No matching files.");
+    if (!options.tree) {
+      process.exitCode = 1;
+      return;
+    }
+  }
+
+  if (outputPath) {
+    await writeFile(outputPath, result.content, { flag: outputStats ? "w" : "wx" });
+    if (interactive) {
+      const bytes = Buffer.byteLength(result.content);
+      console.error(russianMenu
+        ? `Сохранено в ${output} · файлов ${result.count} · ${bytes} Б`
+        : `Saved ${output} · ${result.count} files · ${bytes} bytes`);
+    }
+  } else {
+    process.stdout.write(result.content + (options.tree ? "\n" : ""));
+  }
+}
+
+const program = new Command()
+  .name("ttxt")
+  .description("Merge project text files or print the filtered file tree.")
+  .version(version)
+  .allowExcessArguments(false)
+  .argument("[path]", "File or directory to scan", ".")
+  .option("-e, --ext <extensions>", 'Comma-separated extensions, or "*" for any extension')
+  .option("-t, --tree", "Print the file tree")
+  .option("-o, --output <file>", "Write to a file, or use - for stdout")
+  .option("--no-recursive", "Skip subdirectories")
+  .option("--no-filters", "Disable preset exclusions")
+  .option("--preset <presets>", `Choose ${presetKeys.join(", ")} or none. Repeat or separate with commas.`, collectPresets)
+  .option("-i, --interactive", "Open the settings menu")
+  .addOption(new Option("--lang <language>", "Menu language. Choose ru or en. Defaults to the system locale.").choices(["ru", "en"]))
+  .option("--include-all-files", "Ignore extensions and include binary names in tree mode")
+  .option("-x, --exclude-dirs <directories>", "Comma-separated directory names or paths relative to the source")
+  .action(async (source: string) => {
+    const flags = program.opts<{
+      ext?: string; recursive: boolean; preset?: PresetKey[]; filters: boolean;
+      lang?: "ru" | "en"; tree?: boolean; output?: string; excludeDirs?: string; interactive?: boolean; includeAllFiles?: boolean;
+    }>();
+    const russianMenu = useRussianMenu(flags.lang);
+    const options: ExportOptions = {
+      source,
+      extensions: flags.ext ?? "",
+      recursive: flags.recursive,
+      presets: flags.filters ? flags.preset ?? ["node"] : [],
+      excludeDirs: flags.excludeDirs ?? "",
+      tree: flags.tree ?? false,
+      output: flags.output === "-" ? "" : flags.output ?? (flags.interactive ? "ttxt.txt" : ""),
+      includeAllFiles: flags.includeAllFiles ?? false,
+    };
+    if (flags.interactive) {
+      if (!process.stdin.isTTY || !process.stderr.isTTY) {
+        throw new Error("Interactive mode requires a terminal on stdin and stderr.");
+      }
+      if (!await configureInteractively(options, russianMenu)) return;
+    }
+    await exportFiles(options, Boolean(flags.interactive), russianMenu);
+  });
+
+program.parseAsync().catch((error: Error) => {
+  if (error.name === "ExitPromptError") {
+    console.error(useRussianMenu(program.opts().lang) ? "Отменено." : "Cancelled.");
+    process.exitCode = 130;
+    return;
+  }
+  console.error(`Error: ${error.message}`);
+  process.exitCode = 1;
 });
